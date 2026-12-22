@@ -32,4 +32,12 @@ html, body {
     height: 100vh;
     height: 100dvh;
   }
+
+  #app canvas {
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-width: none;
+    max-height: none;
+  }
 }
