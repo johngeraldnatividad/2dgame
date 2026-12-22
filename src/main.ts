@@ -6,8 +6,8 @@ const SPEED = 200;
 const JUMP = 450;
 const COYOTE_MS = 100;
 const BUFFER_MS = 120;
-const TIMED_SPIKE_PERIOD = 2600;
-const TIMED_SPIKE_ACTIVE_MS = 1150;
+const TIMED_SPIKE_PERIOD = 2300;
+const TIMED_SPIKE_ACTIVE_MS = 1300;
 
 
 const s = (n: number) => " ".repeat(n);
@@ -23,7 +23,7 @@ const levelRow = (tiles: Record<number, string>) => {
   return row.join("");
 };
 
-// # solid block, X crumbling block, ^ spike, T timed spike, P player, C checkpoint, B chaser button, K key, D locked door, G goal
+// # solid block, X crumbling block, ^ spike, T timed spike, P player, C checkpoint, B chaser button, L laser button, K key, D locked door, G goal
 const LEVELS: string[][] = [
   // Level 1
   [
@@ -36,14 +36,14 @@ const LEVELS: string[][] = [
     "#" + s(13) + "#" + s(10) + "#",
     "#" + s(13) + "#" + s(10) + "#",
     "#" + s(9) + "#####" + s(10) + "#",
-    "#" + s(7) + "CB" + s(16) + "#",
+    "#" + s(7) + "C" + s(5) + "L" + s(11) + "#",
     "#" + s(5) + "####X" + s(14) + "#",
     "#" + s(5) + "#" + s(6) + "######" + s(7) + "#",
     "#" + s(5) + "#" + s(6) + "#" + s(12) + "#",
-    "#P" + s(3) + "##" + s(6) + "#" + s(12) + "#",
+    "#P" + s(3) + "##" + s(6) + "#" + s(5) + "B" + s(6) + "#",
     "#" + s(4) + "#" + s(13) + "G" + s(6) + "#",
     "#" + s(4) + "#" + s(5) + "^^" + s(1) + "^^" + s(3) + "####" + s(1) + "#",
-    "#" + s(1) + "^^" + "T" + s(1) + "^^^" + s(1) + "#####" + "^^^" + s(4) + "^" + "#",
+    "#" + s(1) + "^^" + "T" + s(1) + "^^^" + s(1) + "#####" + "^^^" + s(2) + "T" + s(1) + "^" + "#",
     W,
   ],
   // Level 2
@@ -56,7 +56,7 @@ const LEVELS: string[][] = [
     "#" + s(6) + "C" + s(3) + "#X#" + s(10) + "#",
     "#" + s(6) + "##" + s(15) + "#",
     "#" + s(2) + "##" + s(19) + "#",
-    "#P" + s(4) + "^^^^T^^^^^^T^^^^^^" + "#",
+    "#P" + s(1) + "L" + "T" + s(1) + "^^^^T^^^^^^T^^^^^^" + "#",
     W,
   ],
   // Level 3: collect the key to open the tall gate
@@ -77,7 +77,21 @@ const LEVELS: string[][] = [
     levelRow({ 12: "K", 18: "D" }),
     levelRow({ 11: "#", 12: "#", 13: "#", 18: "D" }),
     levelRow({ 8: "X", 9: "#", 10: "#", 18: "D" }),
-    levelRow({ 1: "P", 2: "C", 4: "^", 5: "^", 14: "T", 16: "^", 17: "^", 18: "D", 22: "G" }),
+    levelRow({
+      1: "P",
+      2: "C",
+      4: "^",
+      5: "^",
+      7: "^",
+      8: "^",
+      9: "T",
+      12: "L",
+      14: "T",
+      16: "^",
+      17: "^",
+      18: "D",
+      22: "G",
+    }),
     W,
   ],
   // Level 4: timed spike gauntlet with crumbling safe spots
@@ -89,6 +103,7 @@ const LEVELS: string[][] = [
       3: "^",
       4: "T",
       5: "^",
+      6: "L",
       7: "X",
       9: "^",
       10: "T",
@@ -99,6 +114,7 @@ const LEVELS: string[][] = [
       17: "T",
       18: "^",
       19: "X",
+      21: "T",
       22: "G",
     }),
     W,
@@ -119,7 +135,9 @@ const LEVELS: string[][] = [
       6: "T",
       7: "^",
       8: "X",
+      10: "^",
       12: "T",
+      13: "L",
       14: "^",
       15: "T",
       16: "^",
@@ -130,6 +148,16 @@ const LEVELS: string[][] = [
     W,
   ],
 ];
+
+const MOVING_PLATFORM_PATHS = [
+  { y: 12 * TILE + 16, left: 8 * TILE + 16, right: 11 * TILE + 16, speed: 70 },
+  { y: 15 * TILE + 16, left: 6 * TILE + 16, right: 12 * TILE + 16, speed: 85 },
+  { y: 13 * TILE + 16, left: 5 * TILE + 16, right: 10 * TILE + 16, speed: 100 },
+  { y: 13 * TILE + 16, left: 4 * TILE + 16, right: 10 * TILE + 16, speed: 115 },
+  { y: 12 * TILE + 16, left: 4 * TILE + 16, right: 10 * TILE + 16, speed: 130 },
+];
+
+const ESCAPE_TIMES_MS = [50000, 45000, 42000, 38000, 35000];
 
 const SPIKES: Record<string, { angle: number; box: [number, number, number, number] }> = {
   "^": { angle: 0, box: [8, 16, 16, 16] },
@@ -158,6 +186,14 @@ type PatrolEnemy = {
   direction: number;
 };
 
+type MovingPlatform = {
+  image: Phaser.Physics.Arcade.Image;
+  left: number;
+  right: number;
+  speed: number;
+  direction: 1 | -1;
+};
+
 class GameScene extends Phaser.Scene {
   private levelIndex = 0;
   private deaths = 0;
@@ -169,6 +205,7 @@ class GameScene extends Phaser.Scene {
   private jumpscareVideo: HTMLVideoElement | null = null;
   private jumpscareStartTimer: Phaser.Time.TimerEvent | null = null;
   private jumpscareActive = false;
+  private randomVideoScareUsed = false;
   private lightingOverlay: Phaser.GameObjects.Rectangle | null = null;
   private fakeOutImage: Phaser.GameObjects.Image | null = null;
   private fakeOutCount = 0;
@@ -179,11 +216,20 @@ class GameScene extends Phaser.Scene {
   private timedSpikes: TimedSpike[] = [];
   private crumblePlatforms: CrumblePlatform[] = [];
   private patrolEnemies: PatrolEnemy[] = [];
+  private movingPlatforms: MovingPlatform[] = [];
+  private escapeTimeRemainingMs: number | null = null;
+  private escapeDurationMs = 0;
+  private lastEscapeHudSecond = -1;
   private goalBox: Phaser.Geom.Rectangle | null = null;
   private checkpointBox: Phaser.Geom.Rectangle | null = null;
   private checkpointPosition: Phaser.Math.Vector2 | null = null;
   private checkpointSprite: Phaser.GameObjects.Image | null = null;
   private checkpointActive = false;
+  private laserButtonBox: Phaser.Geom.Rectangle | null = null;
+  private laserButtonPosition: Phaser.Math.Vector2 | null = null;
+  private laserButtonSprite: Phaser.GameObjects.Image | null = null;
+  private laserBeam: Phaser.GameObjects.Graphics | null = null;
+  private laserTriggered = false;
   private chaserButtonBox: Phaser.Geom.Rectangle | null = null;
   private chaserButtonPosition: Phaser.Math.Vector2 | null = null;
   private chaserButtonSprite: Phaser.GameObjects.Image | null = null;
@@ -196,6 +242,7 @@ class GameScene extends Phaser.Scene {
   private hasKey = false;
   private spawn = new Phaser.Math.Vector2();
   private hud!: Phaser.GameObjects.Text;
+  private escapeHud!: Phaser.GameObjects.Text;
   private lastGrounded = -1e9;
   private lastJumpPress = -1e9;
   private jumpsUsed = 0;
@@ -216,11 +263,15 @@ class GameScene extends Phaser.Scene {
   init(data: { level?: number; deaths?: number }) {
     this.levelIndex = data.level ?? 0;
     this.deaths = data.deaths ?? 0;
-    if (this.levelIndex === 0) this.fakeOutCount = 0;
+    if (this.levelIndex === 0) {
+      this.fakeOutCount = 0;
+      this.randomVideoScareUsed = false;
+    }
   }
 
   preload() {
     this.load.audio("backgroundMusic", "/gameboy1.mp3");
+    this.load.audio("victory", "/victory.mp3");
     this.load.image("fakeOut", "/jumpscare.jpg");
     this.load.image("yom", "/yom.jpg");
   }
@@ -246,7 +297,7 @@ class GameScene extends Phaser.Scene {
     }
   }
 
-  private playCheckpointJumpscare() {
+  private playRandomJumpscare() {
     if (this.jumpscareActive) return;
 
     this.jumpscareActive = true;
@@ -256,20 +307,21 @@ class GameScene extends Phaser.Scene {
     if (this.masterGain && this.audioContext) {
       this.masterGain.gain.setTargetAtTime(0, this.audioContext.currentTime, 0.01);
     }
-    this.cameras.main.fadeOut(180, 0, 0, 0);
-    this.jumpscareStartTimer = this.time.delayedCall(240, () => {
-      if (this.jumpscareActive) this.startCheckpointJumpscareVideo();
+    this.cameras.main.shake(100, 0.018);
+    this.cameras.main.fadeOut(60, 0, 0, 0);
+    this.jumpscareStartTimer = this.time.delayedCall(Phaser.Math.Between(0, 160), () => {
+      if (this.jumpscareActive) this.startJumpscareVideo();
     });
   }
 
-  private startCheckpointJumpscareVideo() {
+  private startJumpscareVideo() {
     const video = document.createElement("video");
     video.src = "/jumpscare.mp4";
     video.preload = "auto";
     video.playsInline = true;
     video.muted = this.muted;
     video.volume = 1;
-    video.playbackRate = 1.5;
+    video.playbackRate = Phaser.Math.FloatBetween(1.5, 2);
     video.setAttribute("playsinline", "");
     video.setAttribute("aria-label", "Jumpscare video");
     Object.assign(video.style, {
@@ -285,7 +337,7 @@ class GameScene extends Phaser.Scene {
     document.body.appendChild(video);
     video.addEventListener(
       "ended",
-      () => this.finishCheckpointJumpscare(),
+      () => this.finishJumpscareVideo(),
       { once: true },
     );
     video.addEventListener(
@@ -293,18 +345,18 @@ class GameScene extends Phaser.Scene {
       () => {
         if (this.jumpscareVideo !== video) return;
         console.error("Unable to load /jumpscare.mp4:", video.error?.message ?? "unknown media error");
-        this.finishCheckpointJumpscare();
+        this.finishJumpscareVideo();
       },
       { once: true },
     );
     video.load();
     void video.play().catch((error: unknown) => {
       console.error("Unable to play /jumpscare.mp4:", error);
-      this.finishCheckpointJumpscare();
+      this.finishJumpscareVideo();
     });
   }
 
-  private finishCheckpointJumpscare() {
+  private finishJumpscareVideo() {
     if (!this.jumpscareActive) return;
 
     this.jumpscareStartTimer?.remove(false);
@@ -329,6 +381,15 @@ class GameScene extends Phaser.Scene {
       );
     }
     this.cameras.main.fadeIn(180, 0, 0, 0);
+  }
+
+  private maybePlayRandomJumpscare(chance: number): boolean {
+    if (this.randomVideoScareUsed || this.jumpscareActive || this.won) return false;
+    if (Phaser.Math.Between(1, chance) !== 1) return false;
+
+    this.randomVideoScareUsed = true;
+    this.playRandomJumpscare();
+    return true;
   }
 
   private scheduleLightingFlicker() {
@@ -356,9 +417,12 @@ class GameScene extends Phaser.Scene {
   private scheduleFakeOut() {
     if (this.fakeOutCount >= 2) return;
 
-    this.time.delayedCall(Phaser.Math.Between(7000, 16000), () => {
-      if (this.jumpscareActive || this.won || this.fakeOutCount >= 2) return;
-      if (Phaser.Math.Between(0, 1) === 0) return;
+    this.time.delayedCall(Phaser.Math.Between(4000, 11000), () => {
+      if (this.won || this.fakeOutCount >= 2) return;
+      if (this.jumpscareActive || Phaser.Math.Between(0, 2) !== 0) {
+        this.scheduleFakeOut();
+        return;
+      }
 
       this.fakeOutCount++;
       const image = this.fakeOutImage;
@@ -366,7 +430,10 @@ class GameScene extends Phaser.Scene {
       image.setVisible(true).setAlpha(0.95);
       this.cameras.main.shake(100, 0.008);
       this.playTone(150, 0.12, 0.24, "sawtooth", 55);
-      this.time.delayedCall(90, () => image.setVisible(false).setAlpha(0));
+      this.time.delayedCall(110, () => {
+        image.setVisible(false).setAlpha(0);
+        this.scheduleFakeOut();
+      });
     });
   }
 
@@ -416,9 +483,7 @@ class GameScene extends Phaser.Scene {
   }
 
   private playWinSound() {
-    [523, 659, 784, 1046].forEach((note, index) => {
-      this.time.delayedCall(index * 120, () => this.playTone(note, 0.28, 0.16, "triangle"));
-    });
+    this.sound.play("victory", { volume: 0.8 });
   }
 
   private makeTextures() {
@@ -444,6 +509,13 @@ class GameScene extends Phaser.Scene {
     g.generateTexture("blockTop", TILE, TILE);
     g.clear();
 
+    g.fillStyle(0x26384a).fillRect(0, 0, 64, 16);
+    g.fillStyle(0xeaf9ff).fillRect(0, 0, 64, 4);
+    g.fillStyle(0x74c8ef).fillRect(4, 7, 56, 3);
+    g.lineStyle(1, 0x41596a).strokeRect(1, 1, 62, 14);
+    g.generateTexture("movingPlatform", 64, 16);
+    g.clear();
+
     g.fillStyle(0x293746).fillRect(0, 0, TILE, TILE);
     g.fillStyle(0x8c7360).fillRect(0, 0, TILE, 5);
     g.lineStyle(2, 0xd4b68f);
@@ -461,6 +533,13 @@ class GameScene extends Phaser.Scene {
     g.fillStyle(0xf6fbff).fillTriangle(0, TILE, TILE / 2, 1, TILE, TILE);
     g.fillStyle(0xb9d9ed).fillTriangle(TILE / 2, 1, TILE, TILE, TILE / 2, TILE);
     g.generateTexture("spike", TILE, TILE);
+    g.clear();
+
+    g.fillStyle(0x922d36).fillRect(3, 5, 26, 24);
+    g.fillStyle(0xe7444f).fillCircle(16, 13, 11);
+    g.fillStyle(0xffc7c7).fillCircle(16, 13, 4);
+    g.fillStyle(0x542a35).fillRect(5, 26, 22, 4);
+    g.generateTexture("laserButton", TILE, TILE);
     g.clear();
 
     g.fillStyle(0x10151c).fillRect(3, 8, 18, 20);
@@ -572,7 +651,117 @@ class GameScene extends Phaser.Scene {
 
   private addPatrolEnemy(x: number, y: number, left: number, right: number, speed: number) {
     const image = this.add.image(x, y, "enemy").setDepth(3);
-    this.patrolEnemies.push({ image, left, right, speed, direction: 1 });
+    this.patrolEnemies.push({ image, left, right, speed: speed * 1.25, direction: 1 });
+  }
+
+  private createMovingPlatform() {
+    const path = MOVING_PLATFORM_PATHS[this.levelIndex];
+    const image = this.physics.add
+      .image(path.left, path.y, "movingPlatform")
+      .setDepth(2);
+    const body = image.body as Phaser.Physics.Arcade.Body;
+    body.setAllowGravity(false);
+    body.setImmovable(true);
+    this.physics.add.collider(this.player, image);
+    this.movingPlatforms.push({ image, ...path, direction: 1 });
+  }
+
+  private updateMovingPlatforms(delta: number) {
+    const playerBody = this.player.body as Phaser.Physics.Arcade.Body;
+
+    for (const platform of this.movingPlatforms) {
+      const image = platform.image;
+      const platformBody = image.body as Phaser.Physics.Arcade.Body;
+      const left = image.x - platformBody.width / 2;
+      const right = image.x + platformBody.width / 2;
+      const top = image.y - platformBody.height / 2;
+      const carryingPlayer =
+        playerBody.blocked.down &&
+        playerBody.bottom >= top - 3 &&
+        playerBody.bottom <= top + 5 &&
+        playerBody.x + playerBody.width > left &&
+        playerBody.x < right;
+      const previousX = image.x;
+
+      image.x += platform.direction * platform.speed * (delta / 1000);
+      if (image.x >= platform.right) {
+        image.x = platform.right;
+        platform.direction = -1;
+      } else if (image.x <= platform.left) {
+        image.x = platform.left;
+        platform.direction = 1;
+      }
+      platformBody.updateFromGameObject();
+
+      if (carryingPlayer) {
+        this.player.x += image.x - previousX;
+        playerBody.updateFromGameObject();
+      }
+    }
+  }
+
+  private startEscapeTimer() {
+    this.escapeDurationMs = ESCAPE_TIMES_MS[this.levelIndex];
+    this.escapeTimeRemainingMs = this.escapeDurationMs;
+    this.lastEscapeHudSecond = -1;
+    this.updateEscapeHud();
+  }
+
+  private updateEscapeHud() {
+    if (!this.escapeHud) return;
+
+    const seconds =
+      this.escapeTimeRemainingMs === null
+        ? null
+        : Math.ceil(this.escapeTimeRemainingMs / 1000);
+    if (seconds === this.lastEscapeHudSecond) return;
+
+    this.lastEscapeHudSecond = seconds ?? -1;
+    this.escapeHud.setText(seconds === null ? "" : `ESCAPE TO EXIT: ${seconds}s`);
+  }
+
+  private updateEscapeTimer(delta: number): boolean {
+    if (this.escapeTimeRemainingMs === null) return false;
+
+    this.escapeTimeRemainingMs = Math.max(0, this.escapeTimeRemainingMs - delta);
+    this.updateEscapeHud();
+    if (this.escapeTimeRemainingMs > 0) return false;
+
+    this.respawn(true);
+    return true;
+  }
+
+  private fireLaserTrap() {
+    const source = this.laserButtonPosition;
+    if (!source || this.laserTriggered) return;
+
+    this.laserTriggered = true;
+    this.laserButtonSprite?.setTint(0xffffff);
+    this.player.setVelocity(0, 0);
+    this.physics.world.pause();
+
+    const beam = this.add.graphics().setDepth(7);
+    beam.lineStyle(14, 0xff2338, 0.45);
+    beam.beginPath();
+    beam.moveTo(source.x, source.y);
+    beam.lineTo(this.player.x, this.player.y);
+    beam.strokePath();
+    beam.lineStyle(4, 0xfff4f4, 1);
+    beam.beginPath();
+    beam.moveTo(source.x, source.y);
+    beam.lineTo(this.player.x, this.player.y);
+    beam.strokePath();
+    this.laserBeam = beam;
+    this.cameras.main.shake(180, 0.02);
+
+    this.time.delayedCall(180, () => {
+      this.laserBeam?.destroy();
+      this.laserBeam = null;
+      this.physics.world.resume();
+      this.laserTriggered = false;
+      this.laserButtonSprite?.clearTint();
+      this.respawn(true);
+    });
   }
 
   private updateCrumblePlatforms(time: number, body: Phaser.Physics.Arcade.Body) {
@@ -594,10 +783,10 @@ class GameScene extends Phaser.Scene {
 
       if (platform.triggeredAt === null) continue;
       const elapsed = time - platform.triggeredAt;
-      if (elapsed >= 850) {
+      if (elapsed >= 700) {
         platform.tile.destroy();
         this.crumblePlatforms.splice(i, 1);
-      } else if (elapsed >= 450) {
+      } else if (elapsed >= 350) {
         platform.tile.setAlpha(Math.floor(elapsed / 90) % 2 === 0 ? 0.35 : 1);
       }
     }
@@ -607,13 +796,14 @@ class GameScene extends Phaser.Scene {
     for (const spike of this.timedSpikes) {
       const phase = (time + spike.phaseOffset) % TIMED_SPIKE_PERIOD;
       const active = phase < TIMED_SPIKE_ACTIVE_MS;
-      const warning = phase >= TIMED_SPIKE_ACTIVE_MS && phase < TIMED_SPIKE_ACTIVE_MS + 600;
+      const warning = phase >= TIMED_SPIKE_ACTIVE_MS && phase < TIMED_SPIKE_ACTIVE_MS + 500;
 
       spike.image.setAlpha(active ? 1 : warning ? 0.72 : 0.25);
       spike.image.setTint(active ? 0xff5d55 : warning ? 0xffd166 : 0x9caebb);
 
       if (active && Phaser.Geom.Intersects.RectangleToRectangle(playerBox, spike.box)) {
         this.respawn(true);
+        this.maybePlayRandomJumpscare(2);
         return true;
       }
     }
@@ -621,8 +811,9 @@ class GameScene extends Phaser.Scene {
   }
 
   private updatePatrolEnemies(delta: number, playerBox: Phaser.Geom.Rectangle): boolean {
+    const escapePressure = this.escapeTimeRemainingMs === null ? 1 : 1.15;
     for (const enemy of this.patrolEnemies) {
-      enemy.image.x += enemy.direction * enemy.speed * (delta / 1000);
+      enemy.image.x += enemy.direction * enemy.speed * escapePressure * (delta / 1000);
       if (enemy.image.x >= enemy.right) {
         enemy.image.x = enemy.right;
         enemy.direction = -1;
@@ -688,11 +879,20 @@ class GameScene extends Phaser.Scene {
     this.timedSpikes = [];
     this.crumblePlatforms = [];
     this.patrolEnemies = [];
+    this.movingPlatforms = [];
+    this.escapeTimeRemainingMs = null;
+    this.escapeDurationMs = 0;
+    this.lastEscapeHudSecond = -1;
     this.goalBox = null;
     this.checkpointBox = null;
     this.checkpointPosition = null;
     this.checkpointSprite = null;
     this.checkpointActive = false;
+    this.laserButtonBox = null;
+    this.laserButtonPosition = null;
+    this.laserButtonSprite = null;
+    this.laserBeam = null;
+    this.laserTriggered = false;
     this.chaserButtonBox = null;
     this.chaserButtonPosition = null;
     this.chaserButtonSprite = null;
@@ -713,7 +913,7 @@ class GameScene extends Phaser.Scene {
     this.touchJumpPressed = false;
     this.touchControlsCreated = false;
     this.touchControlObjects = [];
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.finishCheckpointJumpscare());
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.finishJumpscareVideo());
 
     this.input.once("pointerdown", () => this.startAudio());
     this.input.keyboard!.once("keydown", () => this.startAudio());
@@ -780,6 +980,21 @@ class GameScene extends Phaser.Scene {
             })
             .setOrigin(0.5)
             .setDepth(4);
+        } else if (ch === "L") {
+          this.laserButtonSprite = this.add
+            .image(x + TILE / 2, y + TILE / 2, "laserButton")
+            .setDepth(4);
+          this.laserButtonPosition = new Phaser.Math.Vector2(x + TILE / 2, y + TILE / 2);
+          this.laserButtonBox = new Phaser.Geom.Rectangle(x + 4, y + 4, TILE - 8, TILE - 8);
+          this.add
+            .text(x + TILE / 2, y - 2, "TOUCH", {
+              fontFamily: "monospace",
+              fontSize: "8px",
+              color: "#ffb2a8",
+              backgroundColor: "#10151c",
+            })
+            .setOrigin(0.5)
+            .setDepth(4);
         } else if (ch === "G") {
           this.add.image(x + TILE / 2, y + TILE / 2, "goal");
           this.goalBox = new Phaser.Geom.Rectangle(x + 4, y + 2, 24, 28);
@@ -789,21 +1004,27 @@ class GameScene extends Phaser.Scene {
 
     if (this.levelIndex === 0) {
       this.addPatrolEnemy(12 * TILE, 8 * TILE - 12, 10 * TILE + 16, 14 * TILE + 16, 90);
+      this.addPatrolEnemy(16 * TILE, 14 * TILE - 12, 15 * TILE + 16, 18 * TILE + 16, 110);
     } else if (this.levelIndex === 1) {
       this.addPatrolEnemy(19 * TILE, 11 * TILE - 12, 16 * TILE + 16, 23 * TILE + 16, 110);
+      this.addPatrolEnemy(9 * TILE, 12 * TILE - 12, 6 * TILE + 16, 12 * TILE + 16, 105);
     } else if (this.levelIndex === 2) {
       this.addPatrolEnemy(9 * TILE, 15 * TILE - 12, 8 * TILE + 16, 10 * TILE + 16, 105);
+      this.addPatrolEnemy(15 * TILE, 12 * TILE - 12, 14 * TILE + 16, 17 * TILE + 16, 115);
     } else if (this.levelIndex === 3) {
       this.addPatrolEnemy(8 * TILE, 15 * TILE - 12, 7 * TILE + 16, 10 * TILE + 16, 125);
+      this.addPatrolEnemy(12 * TILE, 15 * TILE - 12, 11 * TILE + 16, 14 * TILE + 16, 150);
       this.addPatrolEnemy(17 * TILE, 15 * TILE - 12, 16 * TILE + 16, 20 * TILE + 16, 140);
     } else {
       this.addPatrolEnemy(11 * TILE, 14 * TILE - 12, 9 * TILE + 16, 13 * TILE + 16, 120);
       this.addPatrolEnemy(16 * TILE, 14 * TILE - 12, 14 * TILE + 16, 18 * TILE + 16, 145);
+      this.addPatrolEnemy(15 * TILE, 11 * TILE - 12, 14 * TILE + 16, 17 * TILE + 16, 135);
     }
 
     this.player = this.physics.add.sprite(this.spawn.x, this.spawn.y, "player");
     this.player.setCollideWorldBounds(true);
     this.physics.add.collider(this.player, solids);
+    this.createMovingPlatform();
     this.lightingOverlay = this.add
       .rectangle(400, 288, 800, 576, 0x000000, 0)
       .setScrollFactor(0)
@@ -837,6 +1058,15 @@ class GameScene extends Phaser.Scene {
     this.hud = this.add
       .text(16, 10, "", { fontFamily: "monospace", fontSize: "14px", color: "#ffffff" })
       .setDepth(10);
+    this.escapeHud = this.add
+      .text(400, 30, "", {
+        fontFamily: "monospace",
+        fontSize: "10px",
+        color: "#ffcf74",
+        align: "center",
+      })
+      .setOrigin(0.5)
+      .setDepth(10);
     this.updateHud();
     this.scale.off("resize", this.createTouchControls, this);
     this.scale.on("resize", this.createTouchControls, this);
@@ -846,10 +1076,7 @@ class GameScene extends Phaser.Scene {
   }
 
   private createTouchControls() {
-    const hasTouch =
-      window.matchMedia("(pointer: coarse)").matches ||
-      window.innerWidth <= 900 ||
-      this.sys.game.canvas.clientWidth <= 900;
+    const hasTouch = window.matchMedia("(pointer: coarse)").matches;
     if (!hasTouch) {
       this.removeTouchControls();
       return;
@@ -924,10 +1151,15 @@ class GameScene extends Phaser.Scene {
     this.hud.setText(
       `Level ${this.levelIndex + 1}/${LEVELS.length}   Deaths: ${this.deaths}   Checkpoint: ${this.checkpointActive ? "ON" : "--"}${keyStatus}   R = reset   M = ${this.muted ? "sound off" : "mute"}`,
     );
+    this.updateEscapeHud();
   }
 
   private respawn(countDeath: boolean) {
     this.playDeathSound();
+    if (this.escapeDurationMs > 0) {
+      this.escapeTimeRemainingMs = this.escapeDurationMs;
+      this.updateEscapeHud();
+    }
     if (countDeath) {
       this.deaths++;
       this.updateHud();
@@ -945,14 +1177,17 @@ class GameScene extends Phaser.Scene {
       this.toggleMute();
     }
 
-    if (this.jumpscareActive) return;
+    if (this.jumpscareActive || this.laserTriggered) return;
 
     if (this.won) {
       if (Phaser.Input.Keyboard.JustDown(this.keys.r)) this.scene.restart({ level: 0, deaths: 0 });
       return;
     }
 
+    if (this.updateEscapeTimer(delta)) return;
+
     const body = this.player.body as Phaser.Physics.Arcade.Body;
+    this.updateMovingPlatforms(delta);
 
     // Horizontal movement
     const left = this.cursors.left.isDown || this.keys.a.isDown || this.touchLeft;
@@ -987,6 +1222,7 @@ class GameScene extends Phaser.Scene {
       this.jumpsUsed++;
       this.lastJumpPress = -1e9;
       this.lastGrounded = -1e9;
+      if (this.maybePlayRandomJumpscare(20)) return;
     }
     // Release jump early = fall faster = shorter jump
     body.setGravityY(!jumpHeld && body.velocity.y < 0 ? 1500 : 0);
@@ -996,11 +1232,20 @@ class GameScene extends Phaser.Scene {
 
     // Spikes
     const playerBox = new Phaser.Geom.Rectangle(body.x, body.y, body.width, body.height);
+    if (
+      this.laserButtonBox &&
+      Phaser.Geom.Intersects.RectangleToRectangle(playerBox, this.laserButtonBox)
+    ) {
+      this.fireLaserTrap();
+      return;
+    }
+
     if (this.updateTimedSpikes(time, playerBox)) return;
 
     for (const box of this.spikeBoxes) {
       if (Phaser.Geom.Intersects.RectangleToRectangle(playerBox, box)) {
         this.respawn(true);
+        this.maybePlayRandomJumpscare(2);
         return;
       }
     }
@@ -1022,8 +1267,8 @@ class GameScene extends Phaser.Scene {
       this.checkpointActive = true;
       this.spawn.copy(this.checkpointPosition);
       this.checkpointSprite?.setTint(0x72ffb5);
+      this.startEscapeTimer();
       this.updateHud();
-      this.playCheckpointJumpscare();
     }
 
     if (
